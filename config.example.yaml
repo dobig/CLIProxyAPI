@@ -611,6 +611,13 @@ upstream:
     #   cache-ttl: ""                  # optional default prompt cache TTL for cloaked requests: "5m" or "1h" (empty keeps default: 1h on OAuth/CLI profiles)
     #   caller-system-as-reminder: false # optional: place cloaked caller system prompt in first user message as <system-reminder> to preserve turn-1->turn-2 prompt cache
 
+    # When true, a request carrying Claude Code's strong wire signals (User-Agent, X-App,
+    # Anthropic-Beta, metadata.user_id) is still cloaked on OAuth credentials, but its own
+    # top-level system prompt stays where Claude Code put it instead of being relocated into
+    # the conversation. Native Claude Code sends that shape over OAuth, and keeping it lets
+    # the system prefix hit the prompt cache. Default false keeps the upstream behavior.
+    trust-native-caller-system: false
+
     # When true, return original model IDs in Anthropic model list responses instead of cloaked IDs.
     disable-cloaking-model-list: false
 
