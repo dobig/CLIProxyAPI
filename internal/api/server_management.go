@@ -28,6 +28,8 @@ func (s *Server) registerManagementRoutes() {
 	// Only plugin operations remain on the original management prefix.
 	mgmt := s.engine.Group("/v0/management", s.managementAvailabilityMiddleware(), s.mgmt.Middleware())
 	{
+		mgmt.GET("/fwai/self-update", s.mgmt.GetFwaiSelfUpdate)
+		mgmt.POST("/fwai/self-update", s.mgmt.PostFwaiSelfUpdate)
 		mgmt.GET("/plugins", s.mgmt.ListPlugins)
 		mgmt.GET("/plugin-store", s.mgmt.ListPluginStore)
 		mgmt.POST("/plugin-store/:id/install", s.mgmt.InstallPluginFromStore)
