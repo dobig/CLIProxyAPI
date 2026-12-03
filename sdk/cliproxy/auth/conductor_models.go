@@ -206,6 +206,15 @@ func publishedModelRouteForAuth(reg *registry.ModelRegistry, auth *Auth, routeMo
 	return route
 }
 
+func (a *Auth) allowsModelProtocol(model string, decisions bool) bool {
+	reg := registry.GetGlobalRegistry()
+	if isCopilotAuth(a) {
+		route := publishedModelRouteForAuth(reg, a, model)
+		return a.ActiveCopilotCatalog(time.Now()).AllowsModelProtocol(route, decisions)
+	}
+	return !decisions || publishedModelRouteForAuth(reg, a, model).SupportsDecisions
+}
+
 func publishedSourceModelID(sourceID, metadataID string, legacyCopilot bool) string {
 	// Older Copilot registrations stored the source in the metadata field.
 	if sourceID == "" && legacyCopilot {
@@ -397,7 +406,8 @@ func (m *Manager) clientModelProjectionForAuth(auth *Auth, routeModel string, no
 		// cooldown (isAuthBlockedForModel); the projection must agree with it.
 		// When states exist, unmatched models stay schedulable by design, so the
 		// credential-wide fields must not suspend them here either.
-		if blocked, _, retryAfter := availabilityBlock(auth.Unavailable, auth.Quota.Exceeded, auth.NextRetryAfter, auth.Quota.NextRecoverAt, now); blocked {
+		effectiveUnavailable := auth.Unavailable && !isOrphanedAuthUnavailable(auth, now)
+		if blocked, _, retryAfter := availabilityBlock(effectiveUnavailable, auth.Quota.Exceeded, auth.NextRetryAfter, auth.Quota.NextRecoverAt, now); blocked {
 			isSuspended = true
 			if retryAfter.IsZero() {
 				openEnded = true
