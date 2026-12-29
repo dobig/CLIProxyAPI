@@ -31,6 +31,10 @@ func (s *Server) registerManagementV8Routes() {
 
 	v8.GET("/server/server-id", s.mgmt.GetServerID)
 	v8.GET("/server/latest-version", s.mgmt.GetLatestVersion)
+	// fwai fork: the gateway moves an instance to another fork release. Also
+	// registered under v0 while instances that predate this route remain.
+	v8.GET("/fwai/self-update", s.mgmt.GetFwaiSelfUpdate)
+	v8.POST("/fwai/self-update", s.mgmt.PostFwaiSelfUpdate)
 	v8.POST("/requests/api-call", s.mgmt.APICall)
 	v8.POST("/routing/cooldown/reset", s.mgmt.ResetQuota)
 	mgmtV8 := s.mgmtV8
