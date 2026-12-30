@@ -78,7 +78,7 @@ func TestCallerScopeHeaderNarrowsTrustedCallerScope(t *testing.T) {
 			t.Fatalf("header left on the request: %q", got)
 		}
 		c.Set("userApiKey", "gateway-key")
-		return requestCallerScope(c)
+		return RequestCallerScope(c)
 	}
 
 	keyOnly := scopeFor(true, "")
