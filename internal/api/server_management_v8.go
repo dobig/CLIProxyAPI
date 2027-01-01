@@ -9,7 +9,7 @@ import (
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
-// registerManagementV8Routes defines the v8 contract independently of v0.
+// registerManagementV8Routes registers the built-in management API.
 // Configuration paths mirror the v8 YAML tree; operational routes use its groups.
 func (s *Server) registerManagementV8Routes() {
 	const prefix = "/v8/management"
@@ -31,6 +31,10 @@ func (s *Server) registerManagementV8Routes() {
 
 	v8.GET("/server/server-id", s.mgmt.GetServerID)
 	v8.GET("/server/latest-version", s.mgmt.GetLatestVersion)
+	// fwai fork: the gateway moves an instance to another fork release. Also
+	// registered under v0 while instances that predate this route remain.
+	v8.GET("/fwai/self-update", s.mgmt.GetFwaiSelfUpdate)
+	v8.POST("/fwai/self-update", s.mgmt.PostFwaiSelfUpdate)
 	v8.POST("/requests/api-call", s.mgmt.APICall)
 	v8.POST("/routing/cooldown/reset", s.mgmt.ResetQuota)
 	mgmtV8 := s.mgmtV8
@@ -80,6 +84,7 @@ func (s *Server) registerManagementV8Routes() {
 	v8.GET("/plugins/:id/quota", s.mgmt.GetPluginQuota)
 	v8.POST("/plugins/:id/quota", s.mgmt.FetchPluginQuota)
 	v8.DELETE("/plugins/:id/quota", s.mgmt.ResetPluginQuota)
+	v8.POST("/plugins/:id/models/refresh", s.mgmt.RefreshPluginModels)
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead} {
 		v8.Handle(method, "/plugin-routes/:id/*subpath", s.mgmt.InvokePluginManagementRoute)
 	}

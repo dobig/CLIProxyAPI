@@ -17,6 +17,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth/antigravityhttp"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
@@ -48,7 +49,7 @@ type apiCallResponse struct {
 //
 // Endpoint:
 //
-//	POST /v0/management/api-call
+//	POST /v8/management/requests/api-call
 //
 // Authentication:
 //
@@ -59,7 +60,7 @@ type apiCallResponse struct {
 //
 // Request JSON:
 //   - auth_index / authIndex / AuthIndex (optional):
-//     The credential "auth_index" from GET /v0/management/auth-files (or other endpoints returning it).
+//     The credential "auth_index" from GET /v8/management/credentials (or other endpoints returning it).
 //     If omitted, credential-specific proxy selection is skipped.
 //     If "$TOKEN$" is present and the credential or token cannot be resolved, the request fails with HTTP 400.
 //   - method (required): HTTP method, e.g. GET, POST, PUT, PATCH, DELETE.
@@ -88,13 +89,13 @@ type apiCallResponse struct {
 //
 // Example:
 //
-//	curl -sS -X POST "http://127.0.0.1:8317/v0/management/api-call" \
+//	curl -sS -X POST "http://127.0.0.1:8317/v8/management/requests/api-call" \
 //	  -H "Authorization: Bearer <MANAGEMENT_KEY>" \
 //	  -H "Content-Type: application/json" \
 //	  -d '{"auth_index":"<AUTH_INDEX>","method":"GET","url":"https://api.example.com/v1/ping","header":{"Authorization":"Bearer $TOKEN$"}}'
 //
-//	curl -sS -X POST "http://127.0.0.1:8317/v0/management/api-call" \
-//	  -H "Authorization: Bearer 831227" \
+//	curl -sS -X POST "http://127.0.0.1:8317/v8/management/requests/api-call" \
+//	  -H "Authorization: Bearer <MANAGEMENT_KEY>" \
 //	  -H "Content-Type: application/json" \
 //	  -d '{"auth_index":"<AUTH_INDEX>","method":"POST","url":"https://api.example.com/v1/fetchAvailableModels","header":{"Authorization":"Bearer $TOKEN$","Content-Type":"application/json","User-Agent":"cliproxyapi"},"data":"{}"}'
 func (h *Handler) APICall(c *gin.Context) {
@@ -137,6 +138,7 @@ func (h *Handler) APICall(c *gin.Context) {
 		reqHeaders = map[string]string{}
 	}
 
+	// Direct SDK calls without the v8 context retain Consumer OAuth semantics.
 	isV8 := c.GetBool(ConfigV8ContextKey)
 	var hostOverride string
 	var token string
@@ -206,29 +208,12 @@ func (h *Handler) APICall(c *gin.Context) {
 	if hostOverride != "" {
 		req.Host = hostOverride
 	}
-	autoInjectedAccountTrack := false
-	if isV8 && auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "antigravity") &&
-		isTrustedAntigravityCloudCodeAPICallTarget(req.URL, hostOverride) &&
-		req.Header.Get(antigravity.AccountTrackHeader) == "" {
-		if track := antigravity.AccountTrackForMetadata(auth.Metadata); track != "" {
-			antigravity.ApplyAccountTrackHeader(req.Header, track)
-			autoInjectedAccountTrack = true
-		}
-	}
-
 	httpClient := &http.Client{
 		Timeout: defaultAPICallTimeout,
 	}
-	if autoInjectedAccountTrack {
-		httpClient.CheckRedirect = func(nextReq *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			if !isTrustedAntigravityCloudCodeAPICallTarget(nextReq.URL, "") {
-				nextReq.Header.Del(antigravity.AccountTrackHeader)
-			}
-			return nil
-		}
+	if isV8 && auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "antigravity") &&
+		antigravityhttp.ApplyAccountTrack(req, antigravity.AccountTrackForMetadata(auth.Metadata)) {
+		httpClient.CheckRedirect = antigravityhttp.AccountTrackRedirectPolicy(httpClient.CheckRedirect)
 	}
 	httpClient.Transport = h.apiCallTransport(auth, requestProxyURL)
 
@@ -287,25 +272,7 @@ func tokenValueForAuth(auth *coreauth.Auth) string {
 	return ""
 }
 
-func isTrustedAntigravityCloudCodeAPICallTarget(targetURL *url.URL, hostOverride string) bool {
-	if targetURL == nil || !strings.EqualFold(targetURL.Scheme, "https") || !strings.HasPrefix(targetURL.Path, "/v1internal") {
-		return false
-	}
-	if !antigravity.IsCloudCodeV1InternalHost(targetURL.Hostname()) {
-		return false
-	}
-	if trimmedOverride := strings.TrimSpace(hostOverride); trimmedOverride != "" {
-		overrideHost := trimmedOverride
-		if parsed, errParse := url.Parse("https://" + trimmedOverride); errParse == nil && parsed.Hostname() != "" {
-			overrideHost = parsed.Hostname()
-		}
-		if !antigravity.IsCloudCodeV1InternalHost(overrideHost) {
-			return false
-		}
-	}
-	return true
-}
-
+// resolveTokenForAuth uses the legacy Consumer refresh flow.
 func (h *Handler) resolveTokenForAuth(ctx context.Context, auth *coreauth.Auth, requestProxyURL string) (string, error) {
 	return h.resolveTokenForAuthWithOptions(ctx, auth, requestProxyURL, false)
 }
@@ -579,6 +546,7 @@ func xaiOAuthTokenNeedsRefresh(auth *coreauth.Auth) bool {
 	return !temp.HasValidAccessToken(now)
 }
 
+// refreshAntigravityOAuthAccessToken uses the legacy Consumer refresh flow.
 func (h *Handler) refreshAntigravityOAuthAccessToken(ctx context.Context, auth *coreauth.Auth, requestProxyURL string) (string, error) {
 	return h.refreshAntigravityOAuthAccessTokenWithOptions(ctx, auth, requestProxyURL, false)
 }
@@ -622,34 +590,59 @@ func (h *Handler) refreshAntigravityOAuthAccessTokenWithOptions(ctx context.Cont
 	form.Set("client_secret", clientSecret)
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", refreshToken)
-
-	req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
-	if errReq != nil {
-		return "", errReq
+	if allowUnified {
+		if scope := antigravity.UnifiedRefreshScopeForMetadata(metadata); scope != "" {
+			form.Set("scope", scope)
+		}
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	base := auth.Clone()
 	httpClient := &http.Client{
 		Timeout:   defaultAPICallTimeout,
 		Transport: h.apiCallTransport(auth, requestProxyURL),
 	}
-	resp, errDo := httpClient.Do(req)
-	if errDo != nil {
-		return "", errDo
-	}
-	defer func() {
-		if errClose := resp.Body.Close(); errClose != nil {
-			log.Errorf("response body close error: %v", errClose)
+	doTokenForm := func(values url.Values) (int, []byte, error) {
+		req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(values.Encode()))
+		if errReq != nil {
+			return 0, nil, errReq
 		}
-	}()
-
-	bodyBytes, errRead := io.ReadAll(resp.Body)
-	if errRead != nil {
-		return "", errRead
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, errDo := httpClient.Do(req)
+		if errDo != nil {
+			return 0, nil, errDo
+		}
+		defer func() {
+			if errClose := resp.Body.Close(); errClose != nil {
+				log.Errorf("response body close error: %v", errClose)
+			}
+		}()
+		body, errRead := io.ReadAll(resp.Body)
+		if errRead != nil {
+			return 0, nil, errRead
+		}
+		return resp.StatusCode, body, nil
 	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return "", fmt.Errorf("antigravity oauth token refresh failed: status %d: %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
+
+	statusCode, bodyBytes, errRefresh := doTokenForm(form)
+	if errRefresh != nil {
+		return "", errRefresh
+	}
+	if allowUnified &&
+		(statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices) &&
+		antigravity.HasAICodeScope(form.Get("scope")) &&
+		antigravity.IsUnifiedOAuthScopeRefusal(statusCode, bodyBytes) {
+		fallbackForm := url.Values{}
+		for k, v := range form {
+			fallbackForm[k] = append([]string(nil), v...)
+		}
+		fallbackForm.Set("scope", strings.Join(antigravity.UnifiedBusinessScopes, " "))
+		statusCode, bodyBytes, errRefresh = doTokenForm(fallbackForm)
+		if errRefresh != nil {
+			return "", errRefresh
+		}
+	}
+	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
+		return "", fmt.Errorf("antigravity oauth token refresh failed: status %d: %s", statusCode, strings.TrimSpace(string(bodyBytes)))
 	}
 
 	var tokenResp struct {
