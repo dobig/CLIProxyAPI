@@ -96,6 +96,9 @@ func TestV0OnlyServesPluginRoutes(t *testing.T) {
 		"POST /v0/management/plugins/:id/quota/reset":  true,
 		"GET /v0/management/plugin-store":              true,
 		"POST /v0/management/plugin-store/:id/install": true,
+		// fwai: self-update stays on v0 until every gateway calls /v8.
+		"GET /v0/management/fwai/self-update":  true,
+		"POST /v0/management/fwai/self-update": true,
 	}
 	for _, route := range s.engine.Routes() {
 		if strings.HasPrefix(route.Path, "/v0/") {
